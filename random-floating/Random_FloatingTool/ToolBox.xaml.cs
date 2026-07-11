@@ -30,8 +30,6 @@ namespace Random_FloatingTool
             List
         }
 
-        private readonly Random _random = new Random();
-
         private DrawMode _currentMode = DrawMode.List;
         public bool isAnyListExist = true;
         public bool isDedupeOn = false;
@@ -124,7 +122,7 @@ namespace Random_FloatingTool
                     (min, max) = (max, min);
                 }
 
-                Result.Text = _random.Next(min, max + 1).ToString();
+                Result.Text = Random.Shared.Next(min, max + 1).ToString();
 
             }
             else if (_currentMode == DrawMode.List)
@@ -133,7 +131,7 @@ namespace Random_FloatingTool
                 {
                     if (currentList.Count > 0)
                     {
-                        var item = currentList[_random.Next(0, currentList.Count)];
+                        var item = currentList[Random.Shared.Next(0, currentList.Count)];
                         Result.Text = item.Content;
                     }
                     else
