@@ -31,7 +31,7 @@ namespace Random_FloatingTool
 
         protected override void OnStartup(StartupEventArgs e)
         {
-            string mutexName = MutexName + UiAccessBandExperiment.InstanceSuffix;
+            const string mutexName = MutexName;
             bool createdNew;
 
             _mutex = new Mutex(true, mutexName, out createdNew);
@@ -45,23 +45,22 @@ namespace Random_FloatingTool
             }
 
             // This is the first instance. Start the pipe server.
-            Task.Run(() => StartPipeServer(PipeName + UiAccessBandExperiment.InstanceSuffix));
+            Task.Run(() => StartPipeServer());
 
             base.OnStartup(e);
-            UiAccessBandExperiment.LogStartup();
 
             // Manual MainWindow creation since StartupUri was removed
             MainWindow mainWindow = new MainWindow();
             mainWindow.Show();
         }
 
-        private async void StartPipeServer(string pipeName)
+        private async void StartPipeServer()
         {
             while (true)
             {
                 try
                 {
-                    using (var server = new NamedPipeServerStream(pipeName, PipeDirection.In, 1, PipeTransmissionMode.Message, PipeOptions.Asynchronous))
+                    using (var server = new NamedPipeServerStream(PipeName, PipeDirection.In, 1, PipeTransmissionMode.Message, PipeOptions.Asynchronous))
                     {
                         await server.WaitForConnectionAsync();
 
@@ -96,7 +95,7 @@ namespace Random_FloatingTool
         {
             try
             {
-                using (var client = new NamedPipeClientStream(".", PipeName + UiAccessBandExperiment.InstanceSuffix, PipeDirection.Out))
+                using (var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out))
                 {
                     client.Connect(1000); // Wait 1 second for connection
                     using (var writer = new StreamWriter(client))

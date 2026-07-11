@@ -36,7 +36,7 @@ namespace Random_FloatingTool
             IntPtr handle = new WindowInteropHelper(this).Handle;
             bool success = RegisterHotKey(handle, HOTKEY_ID, MOD_CONTROL, R_KEY);
 
-            if (!success && !UiAccessBandExperiment.Enabled)
+            if (!success)
             {
                 MessageBox.Show("热键注册失败");
             }
@@ -72,7 +72,7 @@ namespace Random_FloatingTool
         public MainWindow()
         {
             InitializeComponent();
-            UiAccessBandExperiment.Attach(this);
+            UiAccessTopmost.Attach(this);
             this.Opacity = 0.8;
             this.Left = 100;
             this.Top = SystemParameters.PrimaryScreenHeight - this.Height - 250;
