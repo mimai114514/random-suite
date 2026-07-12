@@ -18,7 +18,8 @@ namespace Random_FloatingTool
     {
         private const string MutexName = "Random_FloatingTool_SingleInstance_Mutex";
         private const string PipeName = "Random_FloatingTool_Pipe";
-        private Mutex _mutex;
+        private Mutex? _mutex;
+        private bool _ownsMutex;
 
         public App()
         {
@@ -35,6 +36,7 @@ namespace Random_FloatingTool
             bool createdNew;
 
             _mutex = new Mutex(true, mutexName, out createdNew);
+            _ownsMutex = createdNew;
 
             if (!createdNew)
             {
@@ -135,8 +137,19 @@ namespace Random_FloatingTool
 
         private void App_Exit(object sender, ExitEventArgs e)
         {
-            _mutex?.ReleaseMutex();
-            _mutex?.Dispose();
+            try
+            {
+                if (_ownsMutex)
+                {
+                    _mutex?.ReleaseMutex();
+                }
+            }
+            finally
+            {
+                _ownsMutex = false;
+                _mutex?.Dispose();
+                _mutex = null;
+            }
         }
     }
 }
