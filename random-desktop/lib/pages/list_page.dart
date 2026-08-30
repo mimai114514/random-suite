@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../services/database_service.dart';
 
 /// 列表管理页面 — 左侧列表组 + 右侧项列表
@@ -252,12 +253,50 @@ class _ListPageState extends State<ListPage> {
           .map((l) => l.trim())
           .where((l) => l.isNotEmpty)
           .toList();
-      if (lines.length == 1) {
-        await widget.db.addItem(_selectedGroupId!, lines.first);
-      } else {
-        await widget.db.addItems(_selectedGroupId!, lines);
+
+      final groupId = _selectedGroupId;
+      if (groupId == null) {
+        return;
       }
-      await _loadItems(_selectedGroupId!);
+
+      final currentItems = await widget.db.getItems(groupId);
+      final seenContents = currentItems
+          .map((item) => (item['content'] as String).trim().toLowerCase())
+          .toSet();
+      final uniqueLines = <String>[];
+      final duplicateLines = <String>[];
+
+      for (final line in lines) {
+        final normalizedLine = line.toLowerCase();
+        if (seenContents.contains(normalizedLine)) {
+          duplicateLines.add(line);
+        } else {
+          seenContents.add(normalizedLine);
+          uniqueLines.add(line);
+        }
+      }
+
+      if (uniqueLines.isNotEmpty) {
+        if (uniqueLines.length == 1) {
+          await widget.db.addItem(groupId, uniqueLines.first);
+        } else {
+          await widget.db.addItems(groupId, uniqueLines);
+        }
+        if (mounted) {
+          await _loadItems(groupId);
+        }
+      }
+
+      if (!mounted) {
+        return;
+      }
+      final message = uniqueLines.isEmpty
+          ? '所有输入行均为重复项，未添加任何内容'
+          : duplicateLines.isEmpty
+          ? '已添加 ${uniqueLines.length} 项'
+          : '已添加 ${uniqueLines.length} 项，跳过重复项：${duplicateLines.join('、')}';
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
     }
   }
 
@@ -420,9 +459,8 @@ class _ListPageState extends State<ListPage> {
                       const SizedBox(height: 12),
                       Text(
                         '选择一个列表来查看项',
-                        style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                          color: colorScheme.outline,
-                        ),
+                        style: Theme.of(context).textTheme.bodyLarge
+                            ?.copyWith(color: colorScheme.outline),
                       ),
                     ],
                   ),
