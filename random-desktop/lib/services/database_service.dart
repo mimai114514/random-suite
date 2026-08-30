@@ -23,7 +23,7 @@ class DatabaseService {
 
     _db = await openDatabase(
       path,
-      version: 1,
+      version: 2,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
@@ -56,10 +56,38 @@ class DatabaseService {
             list_id INTEGER,
             item_id INTEGER,
             result_number INTEGER,
-            FOREIGN KEY (list_id) REFERENCES lists(id),
-            FOREIGN KEY (item_id) REFERENCES list_items(id)
+            FOREIGN KEY (list_id) REFERENCES lists(id) ON DELETE SET NULL,
+            FOREIGN KEY (item_id) REFERENCES list_items(id) ON DELETE SET NULL
           )
         ''');
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          await db.execute('ALTER TABLE logs RENAME TO logs_v1');
+
+          await db.execute('''
+            CREATE TABLE logs (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              timestamp TEXT NOT NULL,
+              mode TEXT NOT NULL,
+              list_id INTEGER,
+              item_id INTEGER,
+              result_number INTEGER,
+              FOREIGN KEY (list_id) REFERENCES lists(id) ON DELETE SET NULL,
+              FOREIGN KEY (item_id) REFERENCES list_items(id) ON DELETE SET NULL
+            )
+          ''');
+
+          await db.execute('''
+            INSERT INTO logs (
+              id, timestamp, mode, list_id, item_id, result_number
+            )
+            SELECT id, timestamp, mode, list_id, item_id, result_number
+            FROM logs_v1
+          ''');
+
+          await db.execute('DROP TABLE logs_v1');
+        }
       },
     );
   }
