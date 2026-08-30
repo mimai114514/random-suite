@@ -67,39 +67,79 @@ namespace Random_FloatingTool
             string dbPath = System.IO.Path.Combine(userFolder, appFolder.TrimStart('\\'), dbFileName);
             _db = new DatabaseService(dbPath);
 
-            // 从数据库加载列表
-            try
-            {
-                listGroups = _db.GetAllGroups();
-                numOfList = listGroups.Count;
-
-                if (numOfList > 0)
-                {
-                    foreach (var group in listGroups)
-                    {
-                        listmode_combobox.Items.Add(group.Name);
-                        listItems.Add(_db.GetItemsByGroup(group.Id));
-                    }
-                }
-                else
-                {
-                    listmode_combobox.Items.Add("无列表");
-                    isAnyListExist = false;
-                }
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show("数据库读取错误：\n" + ex.Message, "错误", MessageBoxButton.OK, MessageBoxImage.Error);
-                listmode_combobox.Items.Add("无列表");
-                numOfList = 0;
-                isAnyListExist = false;
-            }
+            ReloadData();
+            Activated += ToolBox_Activated;
 
             if (!isAnyListExist)
                 _currentMode = DrawMode.Number;
 
             _mainWindow = mainWindow;
             modeChange();
+        }
+
+        private void ToolBox_Activated(object sender, EventArgs e)
+        {
+            ReloadData();
+        }
+
+        public void ReloadData()
+        {
+            int? previousGroupId = null;
+            if (listmode_combobox.SelectedIndex >= 0 &&
+                listmode_combobox.SelectedIndex < listGroups.Count)
+            {
+                previousGroupId = listGroups[listmode_combobox.SelectedIndex].Id;
+            }
+
+            try
+            {
+                var groups = _db.GetAllGroups();
+                var items = new List<List<(int Id, string Content)>>();
+                foreach (var group in groups)
+                {
+                    items.Add(_db.GetItemsByGroup(group.Id));
+                }
+
+                listmode_combobox.Items.Clear();
+                listGroups = groups;
+                listItems = items;
+                numOfList = groups.Count;
+                isAnyListExist = numOfList > 0;
+
+                if (!isAnyListExist)
+                {
+                    listmode_combobox.Items.Add("无列表");
+                    listmode_combobox.SelectedIndex = 0;
+                    currentList = new List<(int, string)>();
+                    listmode_item_count_text.Text = "共0项";
+                    return;
+                }
+
+                foreach (var group in listGroups)
+                {
+                    listmode_combobox.Items.Add(group.Name);
+                }
+
+                var selectedIndex = previousGroupId.HasValue
+                    ? listGroups.FindIndex(group => group.Id == previousGroupId.Value)
+                    : -1;
+                if (selectedIndex < 0) selectedIndex = 0;
+                listmode_combobox.SelectedIndex = selectedIndex;
+                currentList = new List<(int, string)>(listItems[selectedIndex]);
+                updateItemCountText();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("数据库读取错误：\n" + ex.Message, "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                listmode_combobox.Items.Clear();
+                listmode_combobox.Items.Add("无列表");
+                listmode_combobox.SelectedIndex = 0;
+                listGroups = new List<(int, string)>();
+                listItems = new List<List<(int, string)>>();
+                currentList = new List<(int, string)>();
+                numOfList = 0;
+                isAnyListExist = false;
+            }
         }
         private void InitializeTimer()
         {
@@ -163,6 +203,7 @@ namespace Random_FloatingTool
 
         private void RandomButton_Click(object sender, RoutedEventArgs e)
         {
+            ReloadData();
             _autoToggleTimer.Stop();
             _flashTimer.Start();
             RandomButton.Visibility = Visibility.Hidden;
@@ -270,6 +311,7 @@ namespace Random_FloatingTool
 
         private void StopButton_Click(object sender, RoutedEventArgs e)
         {
+            ReloadData();
             _flashTimer.Stop();
             _autoToggleTimer.Start();
             Result_Side.Text = "被抽中的是:";

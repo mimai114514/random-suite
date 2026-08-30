@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+
 import '../services/database_service.dart';
 
 /// 抽取日志页面
@@ -42,18 +43,21 @@ class _LogPageState extends State<LogPage> {
   }
 
   Future<void> _loadLogs() async {
+    if (!mounted) return;
     setState(() => _isLoading = true);
     final query = _searchController.text.trim();
     final count = await widget.db.getLogCount(
       modeFilter: _modeFilter,
       searchQuery: query.isEmpty ? null : query,
     );
+    if (!mounted) return;
     final logs = await widget.db.getLogs(
       limit: _pageSize,
       offset: _currentPage * _pageSize,
       modeFilter: _modeFilter,
       searchQuery: query.isEmpty ? null : query,
     );
+    if (!mounted) return;
     setState(() {
       _totalCount = count;
       _logs = logs;
@@ -179,7 +183,7 @@ class _LogPageState extends State<LogPage> {
                 tooltip: _isSearching ? '关闭搜索' : '搜索',
               ),
               // 模式筛选
-              PopupMenuButton<String?>(
+              PopupMenuButton<String>(
                 tooltip: '筛选模式',
                 icon: Badge(
                   isLabelVisible: _modeFilter != null,
@@ -187,14 +191,14 @@ class _LogPageState extends State<LogPage> {
                 ),
                 onSelected: (value) {
                   setState(() {
-                    _modeFilter = value;
+                    _modeFilter = value == 'all' ? null : value;
                     _currentPage = 0;
                   });
                   _loadLogs();
                 },
                 itemBuilder: (_) => [
-                  PopupMenuItem<String?>(
-                    value: null,
+                  PopupMenuItem<String>(
+                    value: 'all',
                     child: ListTile(
                       leading: Icon(
                         Icons.all_inclusive_rounded,
@@ -212,7 +216,7 @@ class _LogPageState extends State<LogPage> {
                       dense: true,
                     ),
                   ),
-                  PopupMenuItem<String?>(
+                  PopupMenuItem<String>(
                     value: 'nummode',
                     child: ListTile(
                       leading: Icon(
@@ -233,7 +237,7 @@ class _LogPageState extends State<LogPage> {
                       dense: true,
                     ),
                   ),
-                  PopupMenuItem<String?>(
+                  PopupMenuItem<String>(
                     value: 'listmode',
                     child: ListTile(
                       leading: Icon(

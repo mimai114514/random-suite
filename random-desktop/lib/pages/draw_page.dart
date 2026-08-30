@@ -1,5 +1,7 @@
 import 'dart:math';
+
 import 'package:flutter/material.dart';
+
 import '../services/database_service.dart';
 
 /// 抽取页面 — 全屏阶段式设计
@@ -38,6 +40,9 @@ class _DrawPageState extends State<DrawPage>
   final List<String> _allResults = [];
   final List<Map<String, dynamic>> _drawnItems = [];
   int _currentRound = 0;
+  bool _isSaving = false;
+  int _groupsRequestToken = 0;
+  int _itemsRequestToken = 0;
 
   // 出现动画
   late AnimationController _animController;
@@ -74,12 +79,26 @@ class _DrawPageState extends State<DrawPage>
   }
 
   Future<void> _loadGroups() async {
+    final requestToken = ++_groupsRequestToken;
     final groups = await widget.db.getGroups();
+    if (!mounted || requestToken != _groupsRequestToken) return;
     setState(() {
       _groups = groups;
-      if (groups.isNotEmpty && _selectedGroupId == null) {
-        _selectedGroupId = groups.first['id'] as int;
-        _selectedGroupName = groups.first['name'] as String;
+      final selectedExists =
+          _selectedGroupId != null &&
+          groups.any((group) => group['id'] == _selectedGroupId);
+      if (!selectedExists) {
+        _selectedGroupId = groups.isNotEmpty ? groups.first['id'] as int : null;
+        _selectedGroupName = groups.isNotEmpty
+            ? groups.first['name'] as String
+            : null;
+        if (_selectedGroupId == null) _items = [];
+      } else {
+        _selectedGroupName =
+            groups.firstWhere(
+                  (group) => group['id'] == _selectedGroupId,
+                )['name']
+                as String;
       }
     });
     if (_selectedGroupId != null) {
@@ -88,7 +107,13 @@ class _DrawPageState extends State<DrawPage>
   }
 
   Future<void> _loadItems(int groupId) async {
+    final requestToken = ++_itemsRequestToken;
     final items = await widget.db.getItems(groupId);
+    if (!mounted ||
+        requestToken != _itemsRequestToken ||
+        _selectedGroupId != groupId) {
+      return;
+    }
     setState(() => _items = items);
   }
 
@@ -142,32 +167,51 @@ class _DrawPageState extends State<DrawPage>
     }
   }
 
-  Future<void> _writeLogsAndFinish() async {
-    try {
-      if (_mode == 'nummode') {
-        for (final r in _allResults) {
-          await widget.db.addLog(
-            mode: 'nummode',
-            resultNumber: int.tryParse(r),
-          );
-        }
-      } else {
-        for (final item in _drawnItems) {
-          await widget.db.addLog(
-            mode: 'listmode',
-            listId: _selectedGroupId,
-            itemId: item['id'] as int,
-          );
-        }
+  Future<bool> _writeLogsAndFinish() async {
+    if (_isSaving) return false;
+    final results = List<String>.unmodifiable(_allResults);
+    final drawnItems = List<Map<String, dynamic>>.unmodifiable(
+      _drawnItems.map((item) => Map<String, dynamic>.unmodifiable(item)),
+    );
+    final mode = _mode;
+    final selectedGroupId = _selectedGroupId;
+    final logs = <Map<String, dynamic>>[];
+    if (mode == 'nummode') {
+      for (final result in results) {
+        logs.add({'mode': 'nummode', 'resultNumber': int.tryParse(result)});
       }
-    } catch (_) {}
+    } else {
+      for (final item in drawnItems) {
+        logs.add({
+          'mode': 'listmode',
+          'listId': selectedGroupId,
+          'itemId': item['id'] as int,
+        });
+      }
+    }
 
-    setState(() {
-      if (_allResults.length > 1) {
-        _phase = _Phase.summary;
+    setState(() => _isSaving = true);
+    try {
+      await widget.db.addLogs(logs);
+      if (!mounted) return false;
+      setState(() {
+        if (results.length > 1) {
+          _phase = _Phase.summary;
+        }
+      });
+      return true;
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('保存抽取日志失败：$error')));
       }
-      // 单次抽取停留在 reveal，不进入汇总
-    });
+      return false;
+    } finally {
+      if (mounted) {
+        setState(() => _isSaving = false);
+      }
+    }
   }
 
   void _reset() {
@@ -445,7 +489,7 @@ class _DrawPageState extends State<DrawPage>
   Widget _buildRevealAction(bool isLast, bool isSingle) {
     if (!isLast) {
       return FloatingActionButton.extended(
-        onPressed: _nextResult,
+        onPressed: _isSaving ? null : _nextResult,
         icon: const Icon(Icons.skip_next_rounded),
         label: const Text('下一个'),
       );
@@ -453,17 +497,19 @@ class _DrawPageState extends State<DrawPage>
     if (isSingle) {
       // 单次抽取：写日志后直接回到配置
       return FloatingActionButton.extended(
-        onPressed: () {
-          _writeLogsAndFinish();
-          _reset();
-        },
+        onPressed: _isSaving
+            ? null
+            : () async {
+                final success = await _writeLogsAndFinish();
+                if (success && mounted) _reset();
+              },
         icon: const Icon(Icons.check_rounded),
         label: const Text('确定'),
       );
     }
     // 多次抽取最后一个：查看汇总
     return FloatingActionButton.extended(
-      onPressed: _writeLogsAndFinish,
+      onPressed: _isSaving ? null : _writeLogsAndFinish,
       icon: const Icon(Icons.checklist_rounded),
       label: const Text('查看汇总'),
     );

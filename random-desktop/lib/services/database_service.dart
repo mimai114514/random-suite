@@ -23,7 +23,7 @@ class DatabaseService {
 
     _db = await openDatabase(
       path,
-      version: 2,
+      version: 3,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
@@ -42,10 +42,15 @@ class DatabaseService {
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             list_id INTEGER NOT NULL,
             content TEXT NOT NULL,
+            normalized_content TEXT NOT NULL,
             sort_order INTEGER DEFAULT 0,
             selected_count INTEGER DEFAULT 0,
             FOREIGN KEY (list_id) REFERENCES lists(id) ON DELETE CASCADE
           )
+        ''');
+        await db.execute('''
+          CREATE UNIQUE INDEX IF NOT EXISTS idx_list_items_normalized_content
+          ON list_items(list_id, normalized_content)
         ''');
 
         await db.execute('''
@@ -87,6 +92,34 @@ class DatabaseService {
           ''');
 
           await db.execute('DROP TABLE logs_v1');
+        }
+        if (oldVersion < 3) {
+          final columns = await db.rawQuery('PRAGMA table_info(list_items)');
+          final hasNormalized = columns.any(
+            (column) => column['name'] == 'normalized_content',
+          );
+          if (!hasNormalized) {
+            await db.execute(
+              'ALTER TABLE list_items ADD COLUMN normalized_content TEXT',
+            );
+          }
+          await db.execute('''
+            UPDATE list_items
+            SET normalized_content = LOWER(TRIM(content))
+          ''');
+          // Keep the earliest row when legacy data contains duplicates.
+          await db.execute('''
+            DELETE FROM list_items
+            WHERE id NOT IN (
+              SELECT MIN(id)
+              FROM list_items
+              GROUP BY list_id, normalized_content
+            )
+          ''');
+          await db.execute('''
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_list_items_normalized_content
+            ON list_items(list_id, normalized_content)
+          ''');
         }
       },
     );
@@ -139,6 +172,7 @@ class DatabaseService {
     return await _db.insert('list_items', {
       'list_id': listId,
       'content': content,
+      'normalized_content': content.trim().toLowerCase(),
       'sort_order': nextOrder,
     });
   }
@@ -155,6 +189,7 @@ class DatabaseService {
       batch.insert('list_items', {
         'list_id': listId,
         'content': content,
+        'normalized_content': content.trim().toLowerCase(),
         'sort_order': nextOrder++,
       });
     }
@@ -164,7 +199,7 @@ class DatabaseService {
   Future<void> updateItem(int id, String content) async {
     await _db.update(
       'list_items',
-      {'content': content},
+      {'content': content, 'normalized_content': content.trim().toLowerCase()},
       where: 'id = ?',
       whereArgs: [id],
     );
@@ -257,6 +292,35 @@ class DatabaseService {
           'UPDATE list_items SET selected_count = selected_count + 1 WHERE id = ?',
           [itemId],
         );
+      }
+    });
+  }
+
+  /// Persist every log from one draw and update all counters atomically.
+  Future<void> addLogs(List<Map<String, dynamic>> logs) async {
+    await _db.transaction((txn) async {
+      for (final log in logs) {
+        final mode = log['mode'] as String? ?? 'listmode';
+        final listId = log['listId'] as int?;
+        final itemId = log['itemId'] as int?;
+        await txn.insert('logs', {
+          'timestamp':
+              log['timestamp'] as String? ?? DateTime.now().toIso8601String(),
+          'mode': mode,
+          'list_id': listId,
+          'item_id': itemId,
+          'result_number': log['resultNumber'] as int?,
+        });
+        if (mode == 'listmode' && listId != null && itemId != null) {
+          await txn.rawUpdate(
+            'UPDATE lists SET selected_count = selected_count + 1 WHERE id = ?',
+            [listId],
+          );
+          await txn.rawUpdate(
+            'UPDATE list_items SET selected_count = selected_count + 1 WHERE id = ?',
+            [itemId],
+          );
+        }
       }
     });
   }

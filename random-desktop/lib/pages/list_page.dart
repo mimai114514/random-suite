@@ -20,6 +20,8 @@ class _ListPageState extends State<ListPage> {
   bool _isLoading = true;
   bool _isSearching = false;
   final TextEditingController _searchController = TextEditingController();
+  int _groupsRequestToken = 0;
+  int _itemsRequestToken = 0;
 
   // 排序
   String _sortField = 'order'; // 'order' or 'selected_count'
@@ -39,7 +41,9 @@ class _ListPageState extends State<ListPage> {
   }
 
   Future<void> _loadGroups() async {
+    final requestToken = ++_groupsRequestToken;
     final groups = await widget.db.getGroups();
+    if (!mounted || requestToken != _groupsRequestToken) return;
     setState(() {
       _groups = groups;
       _isLoading = false;
@@ -49,6 +53,7 @@ class _ListPageState extends State<ListPage> {
         _selectedGroupId = null;
         _selectedGroupName = null;
         _items = [];
+        _rawItems = [];
       }
       // 默认选中第一个
       if (_selectedGroupId == null && _groups.isNotEmpty) {
@@ -63,11 +68,15 @@ class _ListPageState extends State<ListPage> {
   }
 
   Future<void> _loadItems(int groupId) async {
+    final requestToken = ++_itemsRequestToken;
     final items = await widget.db.getItems(groupId);
-    setState(() {
-      _rawItems = items;
-      _updateFilteredItems();
-    });
+    if (!mounted ||
+        requestToken != _itemsRequestToken ||
+        _selectedGroupId != groupId) {
+      return;
+    }
+    _rawItems = items;
+    _updateFilteredItems();
   }
 
   void _updateFilteredItems() {
@@ -144,6 +153,7 @@ class _ListPageState extends State<ListPage> {
     );
     if (result != null && result.trim().isNotEmpty) {
       await widget.db.addGroup(result.trim());
+      if (!mounted) return;
       await _loadGroups();
     }
   }
@@ -178,6 +188,7 @@ class _ListPageState extends State<ListPage> {
     );
     if (result != null && result.trim().isNotEmpty) {
       await widget.db.updateGroup(id, result.trim());
+      if (!mounted) return;
       if (_selectedGroupId == id) {
         _selectedGroupName = result.trim();
       }
@@ -207,6 +218,7 @@ class _ListPageState extends State<ListPage> {
     );
     if (confirm == true) {
       await widget.db.deleteGroup(id);
+      if (!mounted) return;
       await _loadGroups();
     }
   }
@@ -260,6 +272,7 @@ class _ListPageState extends State<ListPage> {
       }
 
       final currentItems = await widget.db.getItems(groupId);
+      if (!mounted) return;
       final seenContents = currentItems
           .map((item) => (item['content'] as String).trim().toLowerCase())
           .toSet();
@@ -279,8 +292,10 @@ class _ListPageState extends State<ListPage> {
       if (uniqueLines.isNotEmpty) {
         if (uniqueLines.length == 1) {
           await widget.db.addItem(groupId, uniqueLines.first);
+          if (!mounted) return;
         } else {
           await widget.db.addItems(groupId, uniqueLines);
+          if (!mounted) return;
         }
         if (mounted) {
           await _loadItems(groupId);
@@ -295,8 +310,9 @@ class _ListPageState extends State<ListPage> {
           : duplicateLines.isEmpty
           ? '已添加 ${uniqueLines.length} 项'
           : '已添加 ${uniqueLines.length} 项，跳过重复项：${duplicateLines.join('、')}';
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(message)));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
     }
   }
 
@@ -329,13 +345,31 @@ class _ListPageState extends State<ListPage> {
       ),
     );
     if (result != null && result.trim().isNotEmpty) {
+      final groupId = _selectedGroupId;
+      if (groupId == null) return;
+      final normalized = result.trim().toLowerCase();
+      final existingItems = await widget.db.getItems(groupId);
+      if (!mounted) return;
+      final duplicate = existingItems.any(
+        (item) =>
+            item['id'] != id &&
+            (item['content'] as String).trim().toLowerCase() == normalized,
+      );
+      if (duplicate) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('该内容已存在，无法保存重复项')));
+        return;
+      }
       await widget.db.updateItem(id, result.trim());
-      await _loadItems(_selectedGroupId!);
+      if (!mounted) return;
+      await _loadItems(groupId);
     }
   }
 
   Future<void> _deleteItem(int id) async {
     await widget.db.deleteItem(id);
+    if (!mounted || _selectedGroupId == null) return;
     await _loadItems(_selectedGroupId!);
   }
 
@@ -459,8 +493,9 @@ class _ListPageState extends State<ListPage> {
                       const SizedBox(height: 12),
                       Text(
                         '选择一个列表来查看项',
-                        style: Theme.of(context).textTheme.bodyLarge
-                            ?.copyWith(color: colorScheme.outline),
+                        style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                          color: colorScheme.outline,
+                        ),
                       ),
                     ],
                   ),

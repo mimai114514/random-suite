@@ -41,8 +41,20 @@ namespace Random_FloatingTool
         /// </summary>
         private void InitializeTables()
         {
-            using var cmd = _connection.CreateCommand();
-            cmd.CommandText = @"
+            using var transaction = _connection.BeginTransaction();
+            try
+            {
+                long userVersion;
+                using (var versionCmd = _connection.CreateCommand())
+                {
+                    versionCmd.Transaction = transaction;
+                    versionCmd.CommandText = "PRAGMA user_version;";
+                    userVersion = Convert.ToInt64(versionCmd.ExecuteScalar());
+                }
+
+                using var cmd = _connection.CreateCommand();
+                cmd.Transaction = transaction;
+                cmd.CommandText = @"
                 CREATE TABLE IF NOT EXISTS lists (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     name TEXT NOT NULL,
@@ -54,6 +66,7 @@ namespace Random_FloatingTool
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     list_id INTEGER NOT NULL,
                     content TEXT NOT NULL,
+                    normalized_content TEXT,
                     sort_order INTEGER DEFAULT 0,
                     selected_count INTEGER DEFAULT 0,
                     FOREIGN KEY (list_id) REFERENCES lists(id) ON DELETE CASCADE
@@ -66,12 +79,95 @@ namespace Random_FloatingTool
                     list_id INTEGER,
                     item_id INTEGER,
                     result_number INTEGER,
-                    FOREIGN KEY (list_id) REFERENCES lists(id),
-                    FOREIGN KEY (item_id) REFERENCES list_items(id)
+                    FOREIGN KEY (list_id) REFERENCES lists(id) ON DELETE SET NULL,
+                    FOREIGN KEY (item_id) REFERENCES list_items(id) ON DELETE SET NULL
                 );
-                PRAGMA user_version = 1;
             ";
-            cmd.ExecuteNonQuery();
+                if (userVersion < 2)
+                {
+                    cmd.ExecuteNonQuery();
+                }
+
+                if (userVersion < 2)
+                {
+                    ExecuteInTransaction(transaction, "ALTER TABLE logs RENAME TO logs_v1;");
+                    ExecuteInTransaction(transaction, @"
+                        CREATE TABLE logs (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            timestamp TEXT NOT NULL,
+                            mode TEXT NOT NULL,
+                            list_id INTEGER,
+                            item_id INTEGER,
+                            result_number INTEGER,
+                            FOREIGN KEY (list_id) REFERENCES lists(id) ON DELETE SET NULL,
+                            FOREIGN KEY (item_id) REFERENCES list_items(id) ON DELETE SET NULL
+                        );");
+                    ExecuteInTransaction(transaction, @"
+                        INSERT INTO logs (id, timestamp, mode, list_id, item_id, result_number)
+                        SELECT id, timestamp, mode, list_id, item_id, result_number FROM logs_v1;");
+                    ExecuteInTransaction(transaction, "DROP TABLE logs_v1;");
+                    ExecuteInTransaction(transaction, "PRAGMA user_version = 2;");
+                    userVersion = 2;
+                }
+
+                if (userVersion < 3)
+                {
+                    if (!ColumnExists(transaction, "list_items", "normalized_content"))
+                    {
+                        ExecuteInTransaction(transaction,
+                            "ALTER TABLE list_items ADD COLUMN normalized_content TEXT;");
+                    }
+
+                    ExecuteInTransaction(transaction,
+                        "UPDATE list_items SET normalized_content = lower(trim(content));");
+                    // Keep the earliest row when legacy data contains duplicates.
+                    ExecuteInTransaction(transaction, @"
+                        DELETE FROM list_items
+                        WHERE id NOT IN (
+                            SELECT MIN(id) FROM list_items
+                            GROUP BY list_id, normalized_content
+                        );");
+                    ExecuteInTransaction(transaction, @"
+                        CREATE UNIQUE INDEX IF NOT EXISTS idx_list_items_normalized_content
+                        ON list_items(list_id, normalized_content);");
+                }
+
+                if (userVersion < 3)
+                {
+                    ExecuteInTransaction(transaction, "PRAGMA user_version = 3;");
+                }
+
+                transaction.Commit();
+            }
+            catch
+            {
+                transaction.Rollback();
+                throw;
+            }
+        }
+
+        private void ExecuteInTransaction(SqliteTransaction transaction, string sql)
+        {
+            using var command = _connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = sql;
+            command.ExecuteNonQuery();
+        }
+
+        private bool ColumnExists(SqliteTransaction transaction, string table, string column)
+        {
+            using var command = _connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = $"PRAGMA table_info({table});";
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                if (string.Equals(reader.GetString(1), column, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         #region 列表操作
@@ -138,11 +234,13 @@ namespace Random_FloatingTool
         {
             using var cmd = _connection.CreateCommand();
             cmd.CommandText = @"
-                INSERT INTO list_items (list_id, content, sort_order)
-                VALUES (@listId, @content, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM list_items WHERE list_id = @listId));
+                INSERT INTO list_items (list_id, content, normalized_content, sort_order)
+                VALUES (@listId, @content, @normalizedContent,
+                    (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM list_items WHERE list_id = @listId));
                 SELECT last_insert_rowid();";
             cmd.Parameters.AddWithValue("@listId", listId);
             cmd.Parameters.AddWithValue("@content", content);
+            cmd.Parameters.AddWithValue("@normalizedContent", content.Trim().ToLowerInvariant());
             return Convert.ToInt32(cmd.ExecuteScalar());
         }
 

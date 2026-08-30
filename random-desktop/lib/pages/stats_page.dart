@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
+
 import '../services/database_service.dart';
 
 /// 数据统计页面
@@ -32,6 +33,8 @@ class _StatsPageState extends State<StatsPage> {
   bool _expandLastDrawn = false;
 
   static const int _defaultShow = 10;
+  int _statsRequestToken = 0;
+  int _itemStatsRequestToken = 0;
 
   @override
   void initState() {
@@ -40,12 +43,23 @@ class _StatsPageState extends State<StatsPage> {
   }
 
   Future<void> _loadStats() async {
+    final requestToken = ++_statsRequestToken;
+    final requestedGroupId = _selectedGroupId;
+    final requestedPeriodDays = _periodDays;
+    if (!mounted) return;
     setState(() => _isLoading = true);
     final modeCounts = await widget.db.getModeCounts();
+    if (!mounted || requestToken != _statsRequestToken) return;
     final dailyCounts = await widget.db.getDailyDrawCounts(14);
+    if (!mounted || requestToken != _statsRequestToken) return;
     final totalLogs = await widget.db.getLogCount();
+    if (!mounted || requestToken != _statsRequestToken) return;
     final groups = await widget.db.getGroups();
+    if (!mounted || requestToken != _statsRequestToken) return;
 
+    final selectionChanged =
+        requestedGroupId != _selectedGroupId ||
+        requestedPeriodDays != _periodDays;
     setState(() {
       _modeCounts = modeCounts;
       _dailyCounts = dailyCounts;
@@ -56,6 +70,26 @@ class _StatsPageState extends State<StatsPage> {
       if (_selectedGroupId == null && groups.isNotEmpty) {
         _selectedGroupId = groups.first['id'] as int;
       }
+      if (_selectedGroupId != null &&
+          !groups.any((group) => group['id'] == _selectedGroupId)) {
+        _selectedGroupId = groups.isNotEmpty ? groups.first['id'] as int : null;
+        _itemTotalCounts = [];
+        _itemPeriodCounts = [];
+        _itemLastDrawn = [];
+        _itemDrawCountBins = [];
+      }
+      if (groups.isEmpty) {
+        _itemTotalCounts = [];
+        _itemPeriodCounts = [];
+        _itemLastDrawn = [];
+        _itemDrawCountBins = [];
+      }
+      if (selectionChanged) {
+        _itemTotalCounts = [];
+        _itemPeriodCounts = [];
+        _itemLastDrawn = [];
+        _itemDrawCountBins = [];
+      }
     });
 
     if (_selectedGroupId != null) {
@@ -64,18 +98,41 @@ class _StatsPageState extends State<StatsPage> {
   }
 
   Future<void> _loadItemStats() async {
-    if (_selectedGroupId == null) return;
-    final totalCounts = await widget.db.getItemDrawCounts(_selectedGroupId!);
+    final groupId = _selectedGroupId;
+    final periodDays = _periodDays;
+    if (groupId == null) return;
+    final requestToken = ++_itemStatsRequestToken;
+    final totalCounts = await widget.db.getItemDrawCounts(groupId);
+    if (!mounted ||
+        requestToken != _itemStatsRequestToken ||
+        _selectedGroupId != groupId ||
+        _periodDays != periodDays) {
+      return;
+    }
     final periodCounts = await widget.db.getItemDrawCountsByPeriod(
-      _selectedGroupId!,
-      _periodDays,
+      groupId,
+      periodDays,
     );
-    final lastDrawn = await widget.db.getItemLastDrawTime(_selectedGroupId!);
+    if (!mounted ||
+        requestToken != _itemStatsRequestToken ||
+        _selectedGroupId != groupId ||
+        _periodDays != periodDays) {
+      return;
+    }
+    final lastDrawn = await widget.db.getItemLastDrawTime(groupId);
+    if (!mounted ||
+        requestToken != _itemStatsRequestToken ||
+        _selectedGroupId != groupId ||
+        _periodDays != periodDays) {
+      return;
+    }
 
     // 计算抽取次数的 7 区间分布 (直方图数据)
     final List<Map<String, dynamic>> bins = [];
     if (totalCounts.isNotEmpty) {
-      final listCounts = totalCounts.map((e) => e['selected_count'] as int? ?? 0).toList();
+      final listCounts = totalCounts
+          .map((e) => e['selected_count'] as int? ?? 0)
+          .toList();
       final minCount = listCounts.reduce((a, b) => a < b ? a : b);
       final maxCount = listCounts.reduce((a, b) => a > b ? a : b);
 
@@ -87,10 +144,7 @@ class _StatsPageState extends State<StatsPage> {
         }
         final sortedKeys = exactDist.keys.toList()..sort();
         for (final k in sortedKeys) {
-          bins.add({
-            'label': '$k',
-            'people': exactDist[k]!,
-          });
+          bins.add({'label': '$k', 'people': exactDist[k]!});
         }
       } else {
         // 极差大于等于 7，切分成 7 个区间进行统计
@@ -107,10 +161,7 @@ class _StatsPageState extends State<StatsPage> {
         for (int i = 0; i < 7; i++) {
           final start = (minCount + i * binWidth).round();
           final end = (minCount + (i + 1) * binWidth).round();
-          bins.add({
-            'label': '$start-$end',
-            'people': peopleCounts[i],
-          });
+          bins.add({'label': '$start-$end', 'people': peopleCounts[i]});
         }
       }
     }
@@ -309,7 +360,11 @@ class _StatsPageState extends State<StatsPage> {
           children: [
             Row(
               children: [
-                Icon(Icons.bar_chart_rounded, size: 18, color: colorScheme.primary),
+                Icon(
+                  Icons.bar_chart_rounded,
+                  size: 18,
+                  color: colorScheme.primary,
+                ),
                 const SizedBox(width: 6),
                 const Text(
                   '抽取次数 - 人数分布',
@@ -327,7 +382,8 @@ class _StatsPageState extends State<StatsPage> {
                   maxY: maxPeople * 1.2 > 0 ? maxPeople * 1.2 : 5,
                   barTouchData: BarTouchData(
                     touchTooltipData: BarTouchTooltipData(
-                      getTooltipColor: (group) => colorScheme.surfaceContainerHigh,
+                      getTooltipColor: (group) =>
+                          colorScheme.surfaceContainerHigh,
                       tooltipBorder: BorderSide(
                         color: colorScheme.outlineVariant,
                         width: 1,
@@ -335,9 +391,13 @@ class _StatsPageState extends State<StatsPage> {
                       getTooltipItem: (group, groupIndex, rod, rodIndex) {
                         final idx = group.x.toInt();
                         if (idx >= 0 && idx < _itemDrawCountBins.length) {
-                          final label = _itemDrawCountBins[idx]['label'] as String;
-                          final people = _itemDrawCountBins[idx]['people'] as int;
-                          final countLabel = label.contains('-') ? '$label 次' : '$label 次';
+                          final label =
+                              _itemDrawCountBins[idx]['label'] as String;
+                          final people =
+                              _itemDrawCountBins[idx]['people'] as int;
+                          final countLabel = label.contains('-')
+                              ? '$label 次'
+                              : '$label 次';
                           return BarTooltipItem(
                             '抽取次数: $countLabel\n',
                             TextStyle(
@@ -387,7 +447,8 @@ class _StatsPageState extends State<StatsPage> {
                         getTitlesWidget: (value, meta) {
                           final idx = value.toInt();
                           if (idx >= 0 && idx < _itemDrawCountBins.length) {
-                            final label = _itemDrawCountBins[idx]['label'] as String;
+                            final label =
+                                _itemDrawCountBins[idx]['label'] as String;
                             return Padding(
                               padding: const EdgeInsets.only(top: 6),
                               child: Text(
@@ -841,7 +902,8 @@ class _StatsPageState extends State<StatsPage> {
             LineChartData(
               lineTouchData: LineTouchData(
                 touchTooltipData: LineTouchTooltipData(
-                  getTooltipColor: (touchedSpot) => colorScheme.surfaceContainerHigh,
+                  getTooltipColor: (touchedSpot) =>
+                      colorScheme.surfaceContainerHigh,
                   tooltipBorder: BorderSide(
                     color: colorScheme.outlineVariant,
                     width: 1,
@@ -852,7 +914,9 @@ class _StatsPageState extends State<StatsPage> {
                       if (idx >= 0 && idx < _dailyCounts.length) {
                         final dateStr = _dailyCounts[idx]['date'] as String;
                         final count = _dailyCounts[idx]['count'] as int;
-                        final shortDate = dateStr.length >= 10 ? dateStr.substring(5) : dateStr;
+                        final shortDate = dateStr.length >= 10
+                            ? dateStr.substring(5)
+                            : dateStr;
                         return LineTooltipItem(
                           '日期: $shortDate\n',
                           TextStyle(
@@ -966,6 +1030,4 @@ class _StatsPageState extends State<StatsPage> {
       ),
     );
   }
-
-
 }
