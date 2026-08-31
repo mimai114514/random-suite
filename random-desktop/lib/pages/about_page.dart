@@ -15,9 +15,9 @@ class AboutPage extends StatelessWidget {
       }
     } catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('无法打开链接: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('无法打开链接: $e')));
       }
     }
   }
@@ -68,7 +68,7 @@ class AboutPage extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               Text(
-                '版本: v4.1.0',
+                '版本: v4.2.0',
                 style: textTheme.bodyMedium?.copyWith(
                   color: colorScheme.outline,
                 ),
@@ -93,7 +93,10 @@ class AboutPage extends StatelessWidget {
                 ),
                 child: InkWell(
                   borderRadius: BorderRadius.circular(16),
-                  onTap: () => _launchUrl('https://github.com/mimai114514/random-suite', context),
+                  onTap: () => _launchUrl(
+                    'https://github.com/mimai114514/random-suite',
+                    context,
+                  ),
                   child: Padding(
                     padding: const EdgeInsets.all(16),
                     child: Row(
