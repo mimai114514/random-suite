@@ -52,8 +52,8 @@ class _StatsPageState extends State<StatsPage> {
     if (!mounted || requestToken != _statsRequestToken) return;
     final dailyCounts = await widget.db.getDailyDrawCounts(14);
     if (!mounted || requestToken != _statsRequestToken) return;
-    final totalLogs = await widget.db.getLogCount();
-    if (!mounted || requestToken != _statsRequestToken) return;
+    final totalLogs =
+        (modeCounts['nummode'] ?? 0) + (modeCounts['listmode'] ?? 0);
     final groups = await widget.db.getGroups();
     if (!mounted || requestToken != _statsRequestToken) return;
 

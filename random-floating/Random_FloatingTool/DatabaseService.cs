@@ -79,6 +79,8 @@ namespace Random_FloatingTool
                     list_id INTEGER,
                     item_id INTEGER,
                     result_number INTEGER,
+                    dedup_enabled INTEGER NOT NULL DEFAULT 0,
+                    remaining_count INTEGER,
                     FOREIGN KEY (list_id) REFERENCES lists(id) ON DELETE SET NULL,
                     FOREIGN KEY (item_id) REFERENCES list_items(id) ON DELETE SET NULL
                 );
@@ -135,6 +137,21 @@ namespace Random_FloatingTool
                 if (userVersion < 3)
                 {
                     ExecuteInTransaction(transaction, "PRAGMA user_version = 3;");
+                }
+
+                if (userVersion < 4)
+                {
+                    if (!ColumnExists(transaction, "logs", "dedup_enabled"))
+                    {
+                        ExecuteInTransaction(transaction,
+                            "ALTER TABLE logs ADD COLUMN dedup_enabled INTEGER NOT NULL DEFAULT 0;");
+                    }
+                    if (!ColumnExists(transaction, "logs", "remaining_count"))
+                    {
+                        ExecuteInTransaction(transaction,
+                            "ALTER TABLE logs ADD COLUMN remaining_count INTEGER;");
+                    }
+                    ExecuteInTransaction(transaction, "PRAGMA user_version = 4;");
                 }
 
                 transaction.Commit();
@@ -253,7 +270,9 @@ namespace Random_FloatingTool
         /// </summary>
         /// <param name="listId">列表组 ID</param>
         /// <param name="itemId">被抽中的项 ID</param>
-        public void AddListModeLog(int listId, int itemId)
+        /// <param name="dedupEnabled">本次抽取是否开启去重</param>
+        /// <param name="remainingCount">去重抽取后列表剩余项数</param>
+        public void AddListModeLog(int listId, int itemId, bool dedupEnabled = false, int? remainingCount = null)
         {
             using var transaction = _connection.BeginTransaction();
             try 
@@ -262,11 +281,13 @@ namespace Random_FloatingTool
                 {
                     cmd.Transaction = transaction;
                     cmd.CommandText = @"
-                        INSERT INTO logs (timestamp, mode, list_id, item_id)
-                        VALUES (@timestamp, 'listmode', @listId, @itemId);";
+                        INSERT INTO logs (timestamp, mode, list_id, item_id, dedup_enabled, remaining_count)
+                        VALUES (@timestamp, 'listmode', @listId, @itemId, @dedupEnabled, @remainingCount);";
                     cmd.Parameters.AddWithValue("@timestamp", DateTime.Now.ToString("o"));
                     cmd.Parameters.AddWithValue("@listId", listId);
                     cmd.Parameters.AddWithValue("@itemId", itemId);
+                    cmd.Parameters.AddWithValue("@dedupEnabled", dedupEnabled ? 1 : 0);
+                    cmd.Parameters.AddWithValue("@remainingCount", (object?)remainingCount ?? DBNull.Value);
                     cmd.ExecuteNonQuery();
                 }
 
@@ -307,6 +328,23 @@ namespace Random_FloatingTool
                 VALUES (@timestamp, 'nummode', @resultNumber);";
             cmd.Parameters.AddWithValue("@timestamp", DateTime.Now.ToString("o"));
             cmd.Parameters.AddWithValue("@resultNumber", resultNumber);
+            cmd.ExecuteNonQuery();
+        }
+
+        /// <summary>
+        /// 写入去重开关的操作日志，不参与抽取计数
+        /// </summary>
+        /// <param name="listId">列表组 ID</param>
+        /// <param name="enabled">true 表示主动开启，false 表示主动关闭</param>
+        public void AddDedupToggleLog(int listId, bool enabled)
+        {
+            using var cmd = _connection.CreateCommand();
+            cmd.CommandText = @"
+                INSERT INTO logs (timestamp, mode, list_id, dedup_enabled)
+                VALUES (@timestamp, 'dedup', @listId, @dedupEnabled);";
+            cmd.Parameters.AddWithValue("@timestamp", DateTime.Now.ToString("o"));
+            cmd.Parameters.AddWithValue("@listId", listId);
+            cmd.Parameters.AddWithValue("@dedupEnabled", enabled ? 1 : 0);
             cmd.ExecuteNonQuery();
         }
 

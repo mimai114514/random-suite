@@ -34,6 +34,8 @@ namespace Random_FloatingTool
         public bool isAnyListExist = true;
         public bool isDedupeOn = false;
         public List<(int Id, string Content)> currentList = new List<(int, string)>();
+        // 去重开启后，按列表组记录已抽中的项，刷新数据时保留去重进度
+        private readonly Dictionary<int, HashSet<int>> _dedupExcludedItems = new Dictionary<int, HashSet<int>>();
 
         public string userFolder = Environment.GetFolderPath(Environment.SpecialFolder.Personal);
         public string appFolder = "\\dev\\Random";
@@ -125,7 +127,7 @@ namespace Random_FloatingTool
                     : -1;
                 if (selectedIndex < 0) selectedIndex = 0;
                 listmode_combobox.SelectedIndex = selectedIndex;
-                currentList = new List<(int, string)>(listItems[selectedIndex]);
+                currentList = GetCurrentList(selectedIndex);
                 updateItemCountText();
             }
             catch (Exception ex)
@@ -335,7 +337,35 @@ namespace Random_FloatingTool
                     var drawnItem = currentList.Find(x => x.Content == Result.Text);
                     if (drawnItem.Id > 0)
                     {
-                        _db.AddListModeLog(groupId, drawnItem.Id);
+                        if (isDedupeOn)
+                        {
+                            // 去重模式：先记录抽中项，再计算本次抽取后的剩余项数
+                            if (!_dedupExcludedItems.TryGetValue(groupId, out var excluded))
+                            {
+                                excluded = new HashSet<int>();
+                                _dedupExcludedItems[groupId] = excluded;
+                            }
+
+                            int remainingCount = Math.Max(0, currentList.Count - 1);
+                            excluded.Add(drawnItem.Id);
+
+                            if (remainingCount > 0)
+                            {
+                                currentList.Remove(drawnItem);
+                            }
+                            else
+                            {
+                                // 本轮已抽完，重置列表开始下一轮
+                                excluded.Clear();
+                                currentList = new List<(int Id, string Content)>(listItems[listmode_combobox.SelectedIndex]);
+                            }
+                            updateItemCountText();
+                            _db.AddListModeLog(groupId, drawnItem.Id, dedupEnabled: true, remainingCount: remainingCount);
+                        }
+                        else
+                        {
+                            _db.AddListModeLog(groupId, drawnItem.Id);
+                        }
                     }
                 }
             }
@@ -344,24 +374,6 @@ namespace Random_FloatingTool
                 Debug.WriteLine($"日志写入错误: {ex.Message}");
             }
 
-            // 去重逻辑
-            if (_currentMode == DrawMode.List && isDedupeOn)
-            {
-                var matchItem = currentList.Find(x => x.Content == Result.Text);
-                if (matchItem.Id > 0)
-                {
-                    if (currentList.Count > 1)
-                    {
-                        currentList.Remove(matchItem);
-                        updateItemCountText();
-                    }
-                    else
-                    {
-                        currentList = new List<(int Id, string Content)>(listItems[listmode_combobox.SelectedIndex]);
-                        updateItemCountText();
-                    }
-                }
-            }
             StopButton.Visibility = Visibility.Hidden;
             FinishButton.Visibility = Visibility.Visible;
             FinishButton.Focus();
@@ -389,22 +401,38 @@ namespace Random_FloatingTool
 
         private void listmode_dedupe_switch_Click(object sender, RoutedEventArgs e)
         {
-            if (listmode_combobox.SelectedIndex < 0 || listmode_combobox.SelectedIndex >= listItems.Count)
+            int index = listmode_combobox.SelectedIndex;
+            if (index < 0 || index >= listItems.Count || index >= listGroups.Count)
             {
+                // 没有可用列表时回退开关状态，避免 UI 与内部状态不一致
+                listmode_dedupe_switch.IsChecked = false;
+                isDedupeOn = false;
                 return;
             }
 
-            if(listmode_dedupe_switch.IsChecked == true)
+            int groupId = listGroups[index].Id;
+            if (listmode_dedupe_switch.IsChecked == true)
             {
                 isDedupeOn = true;
-                currentList = new List<(int Id, string Content)>(listItems[listmode_combobox.SelectedIndex]);
-                updateItemCountText();
+                // 每次主动开启都从完整列表重新开始
+                _dedupExcludedItems[groupId] = new HashSet<int>();
             }
             else
             {
                 isDedupeOn = false;
-                currentList = new List<(int Id, string Content)>(listItems[listmode_combobox.SelectedIndex]);
-                updateItemCountText();
+                _dedupExcludedItems.Clear();
+            }
+
+            currentList = GetCurrentList(index);
+            updateItemCountText();
+
+            try
+            {
+                _db.AddDedupToggleLog(groupId, isDedupeOn);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"去重日志写入错误: {ex.Message}");
             }
         }
 
@@ -412,9 +440,34 @@ namespace Random_FloatingTool
         {
             if (listmode_combobox.SelectedIndex >= 0 && listmode_combobox.SelectedIndex < listItems.Count)
             {
-                currentList = new List<(int Id, string Content)>(listItems[listmode_combobox.SelectedIndex]);
+                currentList = GetCurrentList(listmode_combobox.SelectedIndex);
                 updateItemCountText();
             }
+        }
+
+        private List<(int Id, string Content)> GetCurrentList(int groupIndex)
+        {
+            if (groupIndex < 0 || groupIndex >= listItems.Count)
+            {
+                return new List<(int Id, string Content)>();
+            }
+
+            var items = listItems[groupIndex];
+            if (!isDedupeOn ||
+                groupIndex >= listGroups.Count ||
+                !_dedupExcludedItems.TryGetValue(listGroups[groupIndex].Id, out var excluded))
+            {
+                return new List<(int Id, string Content)>(items);
+            }
+
+            var filtered = items.Where(item => !excluded.Contains(item.Id)).ToList();
+            if (filtered.Count == 0 && items.Count > 0)
+            {
+                // 未抽项被外部删除导致过滤为空时，自动开始新一轮
+                excluded.Clear();
+                return new List<(int Id, string Content)>(items);
+            }
+            return filtered;
         }
 
         private void updateItemCountText()

@@ -79,6 +79,9 @@ class _LogPageState extends State<LogPage> {
     final mode = log['mode'] as String;
     if (mode == 'nummode') {
       return '${log['result_number'] ?? '?'}';
+    } else if (mode == 'dedup') {
+      final enabled = (log['dedup_enabled'] as int? ?? 0) == 1;
+      return enabled ? '去重功能已开启' : '去重功能已关闭';
     } else {
       final content = log['item_content'] as String?;
       return content ?? '(已删除)';
@@ -86,11 +89,25 @@ class _LogPageState extends State<LogPage> {
   }
 
   String _formatMode(String mode) {
-    return mode == 'nummode' ? '数字模式' : '列表模式';
+    switch (mode) {
+      case 'nummode':
+        return '数字模式';
+      case 'dedup':
+        return '去重操作';
+      default:
+        return '列表模式';
+    }
   }
 
   IconData _modeIcon(String mode) {
-    return mode == 'nummode' ? Icons.tag_rounded : Icons.list_alt_rounded;
+    switch (mode) {
+      case 'nummode':
+        return Icons.tag_rounded;
+      case 'dedup':
+        return Icons.filter_alt_rounded;
+      default:
+        return Icons.list_alt_rounded;
+    }
   }
 
   int get _totalPages => (_totalCount / _pageSize).ceil().clamp(1, 9999);
@@ -258,6 +275,27 @@ class _LogPageState extends State<LogPage> {
                       dense: true,
                     ),
                   ),
+                  PopupMenuItem<String>(
+                    value: 'dedup',
+                    child: ListTile(
+                      leading: Icon(
+                        Icons.filter_alt_rounded,
+                        color: _modeFilter == 'dedup'
+                            ? colorScheme.primary
+                            : null,
+                      ),
+                      title: Text(
+                        '去重操作',
+                        style: _modeFilter == 'dedup'
+                            ? TextStyle(
+                                color: colorScheme.primary,
+                                fontWeight: FontWeight.w600,
+                              )
+                            : null,
+                      ),
+                      dense: true,
+                    ),
+                  ),
                 ],
               ),
               IconButton(
@@ -300,6 +338,26 @@ class _LogPageState extends State<LogPage> {
                     final log = _logs[i];
                     final mode = log['mode'] as String;
                     final groupName = log['group_name'] as String?;
+                    final dedupEnabled =
+                        (log['dedup_enabled'] as int? ?? 0) == 1;
+                    final remainingCount = log['remaining_count'] as int?;
+                    final dedupSuffix =
+                        mode == 'listmode' &&
+                            dedupEnabled &&
+                            remainingCount != null
+                        ? ' · 去重•剩余$remainingCount项'
+                        : '';
+
+                    final backgroundColor = switch (mode) {
+                      'nummode' => colorScheme.tertiaryContainer,
+                      'dedup' => colorScheme.secondaryContainer,
+                      _ => colorScheme.primaryContainer,
+                    };
+                    final foregroundColor = switch (mode) {
+                      'nummode' => colorScheme.onTertiaryContainer,
+                      'dedup' => colorScheme.onSecondaryContainer,
+                      _ => colorScheme.onPrimaryContainer,
+                    };
 
                     return Card(
                       elevation: 0,
@@ -310,15 +368,11 @@ class _LogPageState extends State<LogPage> {
                       ),
                       child: ListTile(
                         leading: CircleAvatar(
-                          backgroundColor: mode == 'nummode'
-                              ? colorScheme.tertiaryContainer
-                              : colorScheme.primaryContainer,
+                          backgroundColor: backgroundColor,
                           child: Icon(
                             _modeIcon(mode),
                             size: 20,
-                            color: mode == 'nummode'
-                                ? colorScheme.onTertiaryContainer
-                                : colorScheme.onPrimaryContainer,
+                            color: foregroundColor,
                           ),
                         ),
                         title: Text(
@@ -328,6 +382,7 @@ class _LogPageState extends State<LogPage> {
                         subtitle: Text(
                           '${_formatMode(mode)}'
                           '${groupName != null ? ' · $groupName' : ''}'
+                          '$dedupSuffix'
                           ' · ${_formatTimestamp(log['timestamp'] as String?)}',
                           style: TextStyle(
                             fontSize: 12,

@@ -23,7 +23,7 @@ class DatabaseService {
 
     _db = await openDatabase(
       path,
-      version: 3,
+      version: 4,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
@@ -61,10 +61,28 @@ class DatabaseService {
             list_id INTEGER,
             item_id INTEGER,
             result_number INTEGER,
+            dedup_enabled INTEGER NOT NULL DEFAULT 0,
+            remaining_count INTEGER,
             FOREIGN KEY (list_id) REFERENCES lists(id) ON DELETE SET NULL,
             FOREIGN KEY (item_id) REFERENCES list_items(id) ON DELETE SET NULL
           )
         ''');
+
+        // 兼容 user_version 为 0 但已存在旧表结构的数据库
+        final logColumns = await db.rawQuery('PRAGMA table_info(logs)');
+        final logColumnNames = logColumns
+            .map((column) => column['name'])
+            .toSet();
+        if (!logColumnNames.contains('dedup_enabled')) {
+          await db.execute(
+            'ALTER TABLE logs ADD COLUMN dedup_enabled INTEGER NOT NULL DEFAULT 0',
+          );
+        }
+        if (!logColumnNames.contains('remaining_count')) {
+          await db.execute(
+            'ALTER TABLE logs ADD COLUMN remaining_count INTEGER',
+          );
+        }
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -120,6 +138,20 @@ class DatabaseService {
             CREATE UNIQUE INDEX IF NOT EXISTS idx_list_items_normalized_content
             ON list_items(list_id, normalized_content)
           ''');
+        }
+        if (oldVersion < 4) {
+          final columns = await db.rawQuery('PRAGMA table_info(logs)');
+          final names = columns.map((column) => column['name']).toSet();
+          if (!names.contains('dedup_enabled')) {
+            await db.execute(
+              'ALTER TABLE logs ADD COLUMN dedup_enabled INTEGER NOT NULL DEFAULT 0',
+            );
+          }
+          if (!names.contains('remaining_count')) {
+            await db.execute(
+              'ALTER TABLE logs ADD COLUMN remaining_count INTEGER',
+            );
+          }
         }
       },
     );
@@ -224,7 +256,12 @@ class DatabaseService {
       args.add(modeFilter);
     }
     if (searchQuery != null && searchQuery.isNotEmpty) {
-      where.add('(i.content LIKE ? OR CAST(l.result_number AS TEXT) LIKE ?)');
+      where.add(
+        '(i.content LIKE ? OR CAST(l.result_number AS TEXT) LIKE ? '
+        "OR (l.mode = 'dedup' AND (CASE l.dedup_enabled WHEN 1 "
+        "THEN '去重功能已开启' ELSE '去重功能已关闭' END) LIKE ?))",
+      );
+      args.add('%$searchQuery%');
       args.add('%$searchQuery%');
       args.add('%$searchQuery%');
     }
@@ -233,6 +270,7 @@ class DatabaseService {
     return await _db.rawQuery('''
       SELECT 
         l.id, l.timestamp, l.mode, l.result_number,
+        l.dedup_enabled, l.remaining_count,
         l.list_id, l.item_id,
         g.name as group_name,
         i.content as item_content
@@ -253,7 +291,12 @@ class DatabaseService {
       args.add(modeFilter);
     }
     if (searchQuery != null && searchQuery.isNotEmpty) {
-      where.add('(i.content LIKE ? OR CAST(l.result_number AS TEXT) LIKE ?)');
+      where.add(
+        '(i.content LIKE ? OR CAST(l.result_number AS TEXT) LIKE ? '
+        "OR (l.mode = 'dedup' AND (CASE l.dedup_enabled WHEN 1 "
+        "THEN '去重功能已开启' ELSE '去重功能已关闭' END) LIKE ?))",
+      );
+      args.add('%$searchQuery%');
       args.add('%$searchQuery%');
       args.add('%$searchQuery%');
     }
@@ -273,6 +316,8 @@ class DatabaseService {
     int? listId,
     int? itemId,
     int? resultNumber,
+    bool dedupEnabled = false,
+    int? remainingCount,
   }) async {
     await _db.transaction((txn) async {
       await txn.insert('logs', {
@@ -281,6 +326,8 @@ class DatabaseService {
         'list_id': listId,
         'item_id': itemId,
         'result_number': resultNumber,
+        'dedup_enabled': dedupEnabled ? 1 : 0,
+        'remaining_count': remainingCount,
       });
 
       if (mode == 'listmode' && listId != null && itemId != null) {
@@ -310,6 +357,8 @@ class DatabaseService {
           'list_id': listId,
           'item_id': itemId,
           'result_number': log['resultNumber'] as int?,
+          'dedup_enabled': (log['dedupEnabled'] as bool? ?? false) ? 1 : 0,
+          'remaining_count': log['remainingCount'] as int?,
         });
         if (mode == 'listmode' && listId != null && itemId != null) {
           await txn.rawUpdate(
@@ -374,7 +423,8 @@ class DatabaseService {
     return await _db.rawQuery('''
       SELECT substr(timestamp, 1, 10) as date, COUNT(*) as count
       FROM logs
-      WHERE date(timestamp) >= date('now', '-$days days')
+      WHERE mode IN ('nummode', 'listmode')
+        AND date(timestamp) >= date('now', '-$days days')
       GROUP BY date
       ORDER BY date ASC
     ''');
