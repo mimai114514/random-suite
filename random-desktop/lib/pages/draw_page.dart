@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
 
 import '../services/database_service.dart';
+import '../services/telemetry_service.dart';
 
 /// 抽取页面 — 全屏阶段式设计
 class DrawPage extends StatefulWidget {
@@ -193,6 +195,8 @@ class _DrawPageState extends State<DrawPage>
     setState(() => _isSaving = true);
     try {
       await widget.db.addLogs(logs);
+      TelemetryService.instance.track('draw.run');
+      unawaited(TelemetryService.instance.flush());
       if (!mounted) return false;
       setState(() {
         if (results.length > 1) {

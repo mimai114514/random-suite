@@ -1,0 +1,158 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+    steps:
+      - name: Resolve version from tag
+        id: resolve
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          version="${tag#v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release tag: ${tag}" >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build-desktop:
+    name: Build random-desktop (Flutter)
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sync version from tag
+        shell: bash
+        run: |
+          sed -i -E "s/^version: .*/version: ${{ needs.version.outputs.version }}+${{ github.run_number }}/" random-desktop/pubspec.yaml
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Get dependencies
+        working-directory: random-desktop
+        run: flutter pub get
+      - name: Build Windows
+        working-directory: random-desktop
+        run: flutter build windows --release --build-name=${{ needs.version.outputs.version }} --build-number=${{ github.run_number }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-build
+          path: random-desktop/build/windows/x64/runner/Release/
+          if-no-files-found: error
+
+  build-floating:
+    name: Build random-floating (.NET)
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Restore
+        working-directory: random-floating
+        run: dotnet restore
+      - name: Publish
+        working-directory: random-floating
+        run: dotnet publish Random_FloatingTool/Random_FloatingTool.csproj -c Release --no-restore -p:Version=${{ needs.version.outputs.version }}
+      - name: Decode Certificate
+        shell: pwsh
+        run: |
+          if (-not "${{ secrets.SIGNING_CERT_BASE64 }}") {
+              throw "SIGNING_CERT_BASE64 is not configured."
+          }
+          $certBytes = [System.Convert]::FromBase64String("${{ secrets.SIGNING_CERT_BASE64 }}")
+          [System.IO.File]::WriteAllBytes("${{ github.workspace }}\cert.pfx", $certBytes)
+      - name: Sign Executable
+        shell: pwsh
+        run: |
+          $signtool = Get-ChildItem -Path "C:\Program Files (x86)\Windows Kits" -Filter signtool.exe -Recurse | Select-Object -First 1
+          if (-not $signtool) {
+              throw "signtool.exe not found!"
+          }
+          & $signtool.FullName sign /fd SHA256 /f "${{ github.workspace }}\cert.pfx" /p "${{ secrets.SIGNING_CERT_PASSWORD }}" "random-floating/Random_FloatingTool/bin/Release/net8.0-windows10.0.19041.0/publish/Random_FloatingTool.exe"
+      - name: Clean up PFX
+        shell: pwsh
+        if: always()
+        run: |
+          if (Test-Path "${{ github.workspace }}\cert.pfx") {
+              Remove-Item "${{ github.workspace }}\cert.pfx" -Force
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: floating-build
+          path: random-floating/Random_FloatingTool/bin/Release/net8.0-windows10.0.19041.0/publish/
+          if-no-files-found: error
+
+  build-installer:
+    name: Build Installer (Inno Setup)
+    needs: [version, build-desktop, build-floating]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-build
+          path: random-desktop/build/windows/x64/runner/Release/
+      - uses: actions/download-artifact@v4
+        with:
+          name: floating-build
+          path: random-floating/Random_FloatingTool/bin/Release/net8.0-windows10.0.19041.0/publish/
+      - name: Sync installer version
+        shell: bash
+        run: |
+          sed -i -E 's/^#define MyAppVersion .*/#define MyAppVersion "${{ needs.version.outputs.version }}"/' .github/installer/installer.iss
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+      - name: Build Installer
+        run: |
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" .github/installer/installer.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: setup-exe
+          path: dist/*.exe
+          if-no-files-found: error
+
+  release:
+    name: Create GitHub Release
+    needs: [version, build-installer]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: setup-exe
+          path: dist
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${{ needs.version.outputs.version }}"
+          tag="${{ needs.version.outputs.tag }}"
+          prerelease=()
+          if [[ "$version" == *-* ]]; then
+            prerelease+=(--prerelease)
+          fi
+          gh release create "$tag" dist/*.exe \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Random Suite v$version" \
+            --generate-notes \
+            "${prerelease[@]}"

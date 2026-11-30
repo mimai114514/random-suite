@@ -3,10 +3,14 @@ name: Build
 on:
   push:
     branches: [main, master]
-    tags: ['v*']
   pull_request:
     branches: [main, master]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-desktop:
@@ -16,11 +20,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.x'
-          channel: 'stable'
+          channel: stable
+          cache: true
       - name: Get dependencies
         working-directory: random-desktop
         run: flutter pub get
+      - name: Analyze
+        working-directory: random-desktop
+        run: flutter analyze
+      - name: Test
+        working-directory: random-desktop
+        run: flutter test
       - name: Build Windows
         working-directory: random-desktop
         run: flutter build windows --release
@@ -28,6 +38,7 @@ jobs:
         with:
           name: desktop-build
           path: random-desktop/build/windows/x64/runner/Release/
+          if-no-files-found: error
 
   build-floating:
     name: Build random-floating (.NET)
@@ -43,41 +54,16 @@ jobs:
       - name: Publish
         working-directory: random-floating
         run: dotnet publish Random_FloatingTool/Random_FloatingTool.csproj -c Release --no-restore
-      
-      - name: Decode Certificate
-        shell: pwsh
-        run: |
-          $certBytes = [System.Convert]::FromBase64String("${{ secrets.SIGNING_CERT_BASE64 }}")
-          [System.IO.File]::WriteAllBytes("${{ github.workspace }}\cert.pfx", $certBytes)
-          
-      - name: Sign Executable
-        shell: pwsh
-        run: |
-          $signtool = Get-ChildItem -Path "C:\Program Files (x86)\Windows Kits" -Filter signtool.exe -Recurse | Select-Object -First 1
-          if (-not $signtool) {
-              throw "signtool.exe not found!"
-          }
-          & $signtool.FullName sign /fd SHA256 /f "${{ github.workspace }}\cert.pfx" /p "${{ secrets.SIGNING_CERT_PASSWORD }}" "random-floating/Random_FloatingTool/bin/Release/net8.0-windows10.0.19041.0/publish/Random_FloatingTool.exe"
-          
-      - name: Clean up PFX
-        shell: pwsh
-        if: always()
-        run: |
-          if (Test-Path "${{ github.workspace }}\cert.pfx") {
-              Remove-Item "${{ github.workspace }}\cert.pfx" -Force
-          }
-
       - uses: actions/upload-artifact@v4
         with:
           name: floating-build
           path: random-floating/Random_FloatingTool/bin/Release/net8.0-windows10.0.19041.0/publish/
+          if-no-files-found: error
 
   build-installer:
     name: Build Installer (Inno Setup)
     needs: [build-desktop, build-floating]
     runs-on: windows-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -97,11 +83,4 @@ jobs:
         with:
           name: setup-exe
           path: dist/*.exe
-      - name: Create Release and Upload Asset
-        uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/')
-        with:
-          files: dist/*.exe
-          generate_release_notes: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          if-no-files-found: error

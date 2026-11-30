@@ -2,11 +2,14 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:flutter/material.dart';
 import 'services/database_service.dart';
+import 'services/settings_service.dart';
+import 'services/update_service.dart';
 import 'pages/draw_page.dart';
 import 'pages/list_page.dart';
 import 'pages/log_page.dart';
 import 'pages/stats_page.dart';
 import 'pages/about_page.dart';
+import 'widgets/update_dialog.dart';
 
 /// 应用根组件
 class RandomDesktopApp extends StatelessWidget {
@@ -63,21 +66,69 @@ class _MainShellState extends State<MainShell> {
 
   Future<void> _initDb() async {
     await _db.initialize();
+    if (!mounted) return;
     setState(() => _isDbReady = true);
+    await _autoCheckForUpdates();
+  }
+
+  Future<void> _autoCheckForUpdates() async {
+    if (!SettingsService.instance.autoCheckUpdates) return;
+
+    final result = await UpdateService.instance.check();
+    if (!mounted || !result.hasUpdate) return;
+
+    final release = result.release!;
+    if (UpdateService.instance.isSkipped(release.version)) return;
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+
+    await showUpdateDialog(
+      context,
+      result,
+      onDismiss: () {
+        SettingsService.instance.setSkippedUpdateVersion(release.version);
+      },
+    );
   }
 
   Future<void> _launchFloatingTool() async {
     final exeDir = File(Platform.resolvedExecutable).parent.path;
-    
+
     // 1. 尝试查找打包发布后的相对路径：..\FT\Random_FloatingTool.exe
     var ftPath = p.join(exeDir, '..', 'FT', 'Random_FloatingTool.exe');
     var ftFile = File(ftPath);
-    
+
     if (!await ftFile.exists()) {
       // 2. 尝试寻找开发调试环境下的相对路径
-      final devPath1 = p.join(exeDir, '..', '..', '..', '..', '..', 'random-floating', 'Random_FloatingTool', 'bin', 'Debug', 'net8.0-windows10.0.19041.0', 'Random_FloatingTool.exe');
-      final devPath2 = p.join(exeDir, '..', '..', '..', '..', '..', 'random-floating', 'Random_FloatingTool', 'bin', 'Release', 'net8.0-windows10.0.19041.0', 'publish', 'Random_FloatingTool.exe');
-      
+      final devPath1 = p.join(
+        exeDir,
+        '..',
+        '..',
+        '..',
+        '..',
+        '..',
+        'random-floating',
+        'Random_FloatingTool',
+        'bin',
+        'Debug',
+        'net8.0-windows10.0.19041.0',
+        'Random_FloatingTool.exe',
+      );
+      final devPath2 = p.join(
+        exeDir,
+        '..',
+        '..',
+        '..',
+        '..',
+        '..',
+        'random-floating',
+        'Random_FloatingTool',
+        'bin',
+        'Release',
+        'net8.0-windows10.0.19041.0',
+        'publish',
+        'Random_FloatingTool.exe',
+      );
+
       if (await File(devPath1).exists()) {
         ftPath = devPath1;
         ftFile = File(devPath1);
@@ -93,9 +144,9 @@ class _MainShellState extends State<MainShell> {
         exit(0);
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('启动悬浮窗程序失败: $e')),
-          );
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('启动悬浮窗程序失败: $e')));
         }
       }
     } else {
@@ -151,7 +202,9 @@ class _MainShellState extends State<MainShell> {
                                   style: Theme.of(context).textTheme.titleMedium
                                       ?.copyWith(
                                         fontWeight: FontWeight.w600,
-                                        color: Theme.of(context).colorScheme.primary,
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.primary,
                                       ),
                                 ),
                               ],
@@ -177,7 +230,9 @@ class _MainShellState extends State<MainShell> {
                         width: double.infinity,
                         child: OutlinedButton.icon(
                           onPressed: _launchFloatingTool,
-                          icon: const Icon(Icons.picture_in_picture_alt_rounded),
+                          icon: const Icon(
+                            Icons.picture_in_picture_alt_rounded,
+                          ),
                           label: const Text('打开悬浮窗'),
                           style: OutlinedButton.styleFrom(
                             padding: const EdgeInsets.symmetric(vertical: 16),

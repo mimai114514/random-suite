@@ -1,6 +1,6 @@
 ; Random Suite (FT & Desktop) Installer Script
 #define MyAppName "Random Suite"
-#define MyAppVersion "4.2.0" ; 每次发版更新这里
+#define MyAppVersion "4.2.0" ; 本地构建使用；CI 发版时会用 tag 版本覆盖
 #define MyAppPublisher "Infinity"
 #define MyAppExeNameFT "Random_FloatingTool.exe"
 #define MyAppExeNameDesktop "random_desktop.exe"
