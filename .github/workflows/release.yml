@@ -137,10 +137,29 @@ jobs:
     needs: [version, build-installer]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: setup-exe
           path: dist
+      - name: Extract release notes from changelog
+        id: notes
+        shell: bash
+        run: |
+          version="${{ needs.version.outputs.version }}"
+          notes_file="release-notes.md"
+          if [[ -f CHANGELOG.md ]]; then
+            awk -v ver="## $version" '
+              index($0, ver) == 1 { found=1; next }
+              found && /^## / { exit }
+              found { print }
+            ' CHANGELOG.md > "$notes_file"
+          fi
+          if [[ -s "$notes_file" ]]; then
+            echo "file=$notes_file" >> "$GITHUB_OUTPUT"
+          else
+            echo "file=" >> "$GITHUB_OUTPUT"
+          fi
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -151,8 +170,12 @@ jobs:
           if [[ "$version" == *-* ]]; then
             prerelease+=(--prerelease)
           fi
+          notes_args=(--generate-notes)
+          if [[ -n "${{ steps.notes.outputs.file }}" ]]; then
+            notes_args=(--notes-file "${{ steps.notes.outputs.file }}")
+          fi
           gh release create "$tag" dist/*.exe \
             --repo "$GITHUB_REPOSITORY" \
             --title "Random Suite v$version" \
-            --generate-notes \
+            "${notes_args[@]}" \
             "${prerelease[@]}"

@@ -44,7 +44,7 @@ Download the latest installer from [Releases](https://github.com/mimai114514/ran
 - 校验 tag 版本号，并在构建时注入到 `pubspec.yaml` 与 `installer.iss`（不回写仓库）
 - 构建 Flutter 桌面端、签名 .NET 悬浮窗
 - 使用 Inno Setup 打包安装器
-- 创建带自动生成说明的 GitHub Release；带 `-` 的版本自动标记为预发布
+- 从 [`CHANGELOG.md`](CHANGELOG.md) 提取对应版本说明并创建 GitHub Release；带 `-` 的版本自动标记为预发布
 
 ## 匿名使用统计
 
