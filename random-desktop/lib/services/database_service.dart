@@ -321,7 +321,7 @@ class DatabaseService {
   }) async {
     await _db.transaction((txn) async {
       await txn.insert('logs', {
-        'timestamp': DateTime.now().toIso8601String(),
+        'timestamp': DateTime.now().toUtc().toIso8601String(),
         'mode': mode,
         'list_id': listId,
         'item_id': itemId,
@@ -352,7 +352,8 @@ class DatabaseService {
         final itemId = log['itemId'] as int?;
         await txn.insert('logs', {
           'timestamp':
-              log['timestamp'] as String? ?? DateTime.now().toIso8601String(),
+              log['timestamp'] as String? ??
+              DateTime.now().toUtc().toIso8601String(),
           'mode': mode,
           'list_id': listId,
           'item_id': itemId,

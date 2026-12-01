@@ -31,6 +31,7 @@ class _StatsPageState extends State<StatsPage> {
   bool _expandTotal = false;
   bool _expandPeriod = false;
   bool _expandLastDrawn = false;
+  bool _totalSortDescending = true;
 
   static const int _defaultShow = 10;
   int _statsRequestToken = 0;
@@ -175,6 +176,18 @@ class _StatsPageState extends State<StatsPage> {
       _expandPeriod = false;
       _expandLastDrawn = false;
     });
+  }
+
+  List<Map<String, dynamic>> get _sortedItemTotalCounts {
+    final items = List<Map<String, dynamic>>.of(_itemTotalCounts);
+    items.sort((a, b) {
+      final aCount = a['selected_count'] as int? ?? 0;
+      final bCount = b['selected_count'] as int? ?? 0;
+      return _totalSortDescending
+          ? bCount.compareTo(aCount)
+          : aCount.compareTo(bCount);
+    });
+    return items;
   }
 
   @override
@@ -322,11 +335,28 @@ class _StatsPageState extends State<StatsPage> {
           colorScheme,
           title: '项总抽取次数',
           icon: Icons.bar_chart_rounded,
-          items: _itemTotalCounts,
+          items: _sortedItemTotalCounts,
           valueKey: 'selected_count',
           valueLabel: '次',
           expanded: _expandTotal,
           onToggle: () => setState(() => _expandTotal = !_expandTotal),
+          trailing: SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: true, label: Text('降序')),
+              ButtonSegment(value: false, label: Text('升序')),
+            ],
+            selected: {_totalSortDescending},
+            onSelectionChanged: (v) {
+              setState(() => _totalSortDescending = v.first);
+            },
+            style: ButtonStyle(
+              visualDensity: VisualDensity.compact,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              textStyle: WidgetStatePropertyAll(
+                Theme.of(context).textTheme.labelSmall,
+              ),
+            ),
+          ),
         ),
         const SizedBox(height: 12),
 

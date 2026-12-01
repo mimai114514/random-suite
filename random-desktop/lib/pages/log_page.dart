@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 
 import '../services/database_service.dart';
+import '../utils/log_time.dart';
 
 /// 抽取日志页面
 class LogPage extends StatefulWidget {
@@ -63,16 +63,6 @@ class _LogPageState extends State<LogPage> {
       _logs = logs;
       _isLoading = false;
     });
-  }
-
-  String _formatTimestamp(String? timestamp) {
-    if (timestamp == null) return '未知时间';
-    try {
-      final dt = DateTime.parse(timestamp);
-      return DateFormat('yyyy-MM-dd HH:mm:ss').format(dt);
-    } catch (_) {
-      return timestamp;
-    }
   }
 
   String _formatResult(Map<String, dynamic> log) {
@@ -383,7 +373,7 @@ class _LogPageState extends State<LogPage> {
                           '${_formatMode(mode)}'
                           '${groupName != null ? ' · $groupName' : ''}'
                           '$dedupSuffix'
-                          ' · ${_formatTimestamp(log['timestamp'] as String?)}',
+                          ' · ${formatLogTimestamp(log['timestamp'] as String?)}',
                           style: TextStyle(
                             fontSize: 12,
                             color: colorScheme.outline,
