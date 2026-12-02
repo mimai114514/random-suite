@@ -339,17 +339,17 @@ namespace Random_FloatingTool
                     {
                         if (isDedupeOn)
                         {
-                            // 去重模式：先记录抽中项，再计算本次抽取后的剩余项数
+                            // 去重模式：日志记录本次抽取前的剩余项数
                             if (!_dedupExcludedItems.TryGetValue(groupId, out var excluded))
                             {
                                 excluded = new HashSet<int>();
                                 _dedupExcludedItems[groupId] = excluded;
                             }
 
-                            int remainingCount = Math.Max(0, currentList.Count - 1);
+                            int remainingBeforeDraw = currentList.Count;
                             excluded.Add(drawnItem.Id);
 
-                            if (remainingCount > 0)
+                            if (remainingBeforeDraw > 1)
                             {
                                 currentList.Remove(drawnItem);
                             }
@@ -360,7 +360,7 @@ namespace Random_FloatingTool
                                 currentList = new List<(int Id, string Content)>(listItems[listmode_combobox.SelectedIndex]);
                             }
                             updateItemCountText();
-                            _db.AddListModeLog(groupId, drawnItem.Id, dedupEnabled: true, remainingCount: remainingCount);
+                            _db.AddListModeLog(groupId, drawnItem.Id, dedupEnabled: true, remainingCount: remainingBeforeDraw);
                         }
                         else
                         {
