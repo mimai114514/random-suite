@@ -68,6 +68,40 @@ class UpdateService {
   static const String releasePageUrl =
       'https://github.com/$repository/releases/latest';
 
+  /// 自建镜像站前缀，路径沿用 GitHub 原始域名，例如：
+  /// `https://<mirror>/api.github.com/...`、`https://<mirror>/github.com/...`
+  static const String mirrorBaseUrl = 'https://github.spaceofinfinity.top';
+
+  static const String mirrorReleaseApiUrl =
+      '$mirrorBaseUrl/api.github.com/repos/$repository/releases/latest';
+
+  static List<Uri> _releaseApiUris({
+    String? mirrorUrl,
+    required bool useMirror,
+  }) {
+    final uris = <Uri>[];
+    final mirror = mirrorUrl ?? (useMirror ? mirrorReleaseApiUrl : '');
+    if (mirror.isNotEmpty) {
+      uris.add(Uri.parse(mirror));
+    }
+    uris.add(Uri.parse(releaseApiUrl));
+    return uris;
+  }
+
+  /// 按当前网络通道把 GitHub 链接转换为镜像链接。
+  static String resolveUrl(String url, {bool? useMirror}) {
+    final mirror = useMirror ?? SettingsService.instance.useMirror;
+    if (!mirror) return url;
+    if (url.startsWith(mirrorBaseUrl)) return url;
+    if (url.startsWith('https://')) {
+      return '$mirrorBaseUrl/${url.substring('https://'.length)}';
+    }
+    if (url.startsWith('http://')) {
+      return '$mirrorBaseUrl/${url.substring('http://'.length)}';
+    }
+    return url;
+  }
+
   /// 自动检查的最小间隔
   static const Duration checkInterval = Duration(hours: 24);
 
@@ -82,6 +116,7 @@ class UpdateService {
   Future<UpdateCheckResult> check({
     bool force = false,
     ReleaseFetcher? fetcher,
+    String? mirrorUrl,
   }) async {
     final currentVersion = await _currentVersion();
 
@@ -96,20 +131,27 @@ class UpdateService {
       }
     }
 
-    final body = await (fetcher ?? _fetch)(
-      Uri.parse(releaseApiUrl),
-      _headers(currentVersion),
+    AppRelease? release;
+    var sawResponse = false;
+    final uris = _releaseApiUris(
+      mirrorUrl: mirrorUrl,
+      useMirror: SettingsService.instance.useMirror,
     );
-    if (body == null) {
-      return UpdateCheckResult(
-        currentVersion: currentVersion,
-        error: 'network',
-      );
+    for (final uri in uris) {
+      final body = await (fetcher ?? _fetch)(uri, _headers(currentVersion));
+      if (body == null) continue;
+      sawResponse = true;
+      final parsed = parseRelease(body);
+      if (parsed == null) continue;
+      release = parsed;
+      break;
     }
 
-    final release = parseRelease(body);
     if (release == null) {
-      return UpdateCheckResult(currentVersion: currentVersion, error: 'parse');
+      return UpdateCheckResult(
+        currentVersion: currentVersion,
+        error: sawResponse ? 'parse' : 'network',
+      );
     }
 
     await SettingsService.instance.setLastUpdateCheck(DateTime.now());

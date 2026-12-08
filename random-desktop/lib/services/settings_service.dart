@@ -1,6 +1,15 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// 网络通道
+enum NetworkChannel {
+  /// 通过自建镜像站访问
+  mirror,
+
+  /// 直接访问 GitHub
+  direct,
+}
+
 /// 应用设置持久化。
 class SettingsService {
   static final SettingsService instance = SettingsService._();
@@ -10,6 +19,7 @@ class SettingsService {
   static const String _keyAutoCheckUpdates = 'auto_check_updates';
   static const String _keyLastUpdateCheck = 'last_update_check';
   static const String _keySkippedUpdateVersion = 'skipped_update_version';
+  static const String _keyNetworkChannel = 'network_channel';
 
   SharedPreferences? _prefs;
 
@@ -49,4 +59,20 @@ class SettingsService {
     await _prefs?.remove(_keySkippedUpdateVersion);
     debugPrint('[设置服务] 已清除跳过的更新版本');
   }
+
+  NetworkChannel get networkChannel {
+    final value = _prefs?.getString(_keyNetworkChannel);
+    return value == NetworkChannel.direct.name
+        ? NetworkChannel.direct
+        : NetworkChannel.mirror;
+  }
+
+  Future<void> setNetworkChannel(NetworkChannel channel) async {
+    await _prefs?.setString(_keyNetworkChannel, channel.name);
+    debugPrint(
+      '[设置服务] 网络通道已切换为${channel == NetworkChannel.mirror ? '镜像' : '直连'}',
+    );
+  }
+
+  bool get useMirror => networkChannel == NetworkChannel.mirror;
 }

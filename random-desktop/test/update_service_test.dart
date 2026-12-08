@@ -92,6 +92,84 @@ void main() {
     expect(result.hasUpdate, isFalse);
   });
 
+  test('优先使用镜像源', () async {
+    final calls = <Uri>[];
+    final result = await UpdateService.instance.check(
+      force: true,
+      mirrorUrl: 'https://mirror.example.com/releases/latest',
+      fetcher: (uri, headers) async {
+        calls.add(uri);
+        return releaseJson(tag: 'v4.3.0');
+      },
+    );
+
+    expect(result.hasUpdate, isTrue);
+    expect(calls, hasLength(1));
+    expect(calls.single.host, 'mirror.example.com');
+  });
+
+  test('镜像源失败时回落官方 API', () async {
+    final calls = <Uri>[];
+    final result = await UpdateService.instance.check(
+      force: true,
+      mirrorUrl: 'https://mirror.example.com/releases/latest',
+      fetcher: (uri, headers) async {
+        calls.add(uri);
+        if (uri.host == 'mirror.example.com') return null;
+        return releaseJson(tag: 'v4.3.0');
+      },
+    );
+
+    expect(result.hasUpdate, isTrue);
+    expect(calls, hasLength(2));
+    expect(calls.first.host, 'mirror.example.com');
+    expect(calls.last.host, 'api.github.com');
+  });
+
+  test('镜像通道下默认请求镜像 API', () async {
+    await SettingsService.instance.setNetworkChannel(NetworkChannel.mirror);
+    final calls = <Uri>[];
+
+    final result = await UpdateService.instance.check(
+      force: true,
+      fetcher: (uri, headers) async {
+        calls.add(uri);
+        return releaseJson(tag: 'v4.3.0');
+      },
+    );
+
+    expect(result.hasUpdate, isTrue);
+    expect(calls, hasLength(1));
+    expect(calls.single.host, 'github.spaceofinfinity.top');
+    expect(calls.single.path, startsWith('/api.github.com/repos/'));
+  });
+
+  test('直连通道下只请求官方 API', () async {
+    await SettingsService.instance.setNetworkChannel(NetworkChannel.direct);
+    final calls = <Uri>[];
+
+    await UpdateService.instance.check(
+      force: true,
+      fetcher: (uri, headers) async {
+        calls.add(uri);
+        return releaseJson(tag: 'v4.3.0');
+      },
+    );
+
+    expect(calls, hasLength(1));
+    expect(calls.single.host, 'api.github.com');
+  });
+
+  test('镜像通道下下载页链接转换为镜像地址', () {
+    const url = 'https://github.com/x/y/releases/tag/v1.0.0';
+
+    expect(
+      UpdateService.resolveUrl(url, useMirror: true),
+      'https://github.spaceofinfinity.top/github.com/x/y/releases/tag/v1.0.0',
+    );
+    expect(UpdateService.resolveUrl(url, useMirror: false), url);
+  });
+
   test('网络失败返回错误且不记录检查时间', () async {
     final result = await UpdateService.instance.check(
       force: true,

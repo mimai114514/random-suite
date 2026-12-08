@@ -31,13 +31,14 @@ class _UpdateDialog extends StatelessWidget {
 
   Future<void> _openReleasePage(ScaffoldMessengerState messenger) async {
     final release = result.release!;
+    final url = UpdateService.resolveUrl(release.htmlUrl);
     try {
       if (Platform.isWindows) {
-        await Process.run('cmd', ['/c', 'start', '', release.htmlUrl]);
+        await Process.run('cmd', ['/c', 'start', '', url]);
       } else if (Platform.isMacOS) {
-        await Process.start('open', [release.htmlUrl]);
+        await Process.start('open', [url]);
       } else {
-        await Process.start('xdg-open', [release.htmlUrl]);
+        await Process.start('xdg-open', [url]);
       }
     } catch (_) {
       messenger.showSnackBar(const SnackBar(content: Text('无法打开下载页面')));

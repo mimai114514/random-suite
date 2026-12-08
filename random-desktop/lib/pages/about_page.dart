@@ -17,12 +17,14 @@ class AboutPage extends StatefulWidget {
 class _AboutPageState extends State<AboutPage> {
   String _version = '';
   bool _autoCheckUpdates = true;
+  bool _useMirror = false;
   bool _checkingUpdate = false;
 
   @override
   void initState() {
     super.initState();
     _autoCheckUpdates = SettingsService.instance.autoCheckUpdates;
+    _useMirror = SettingsService.instance.useMirror;
     _loadVersion();
   }
 
@@ -65,6 +67,13 @@ class _AboutPageState extends State<AboutPage> {
   void _updateAutoCheckUpdates(bool enabled) {
     setState(() => _autoCheckUpdates = enabled);
     SettingsService.instance.setAutoCheckUpdates(enabled);
+  }
+
+  void _updateUseMirror(bool enabled) {
+    setState(() => _useMirror = enabled);
+    SettingsService.instance.setNetworkChannel(
+      enabled ? NetworkChannel.mirror : NetworkChannel.direct,
+    );
   }
 
   Future<void> _checkForUpdates() async {
@@ -166,10 +175,20 @@ class _AboutPageState extends State<AboutPage> {
                         onChanged: _updateAutoCheckUpdates,
                       ),
                       const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.swap_horiz_rounded),
+                        title: const Text('使用镜像站'),
+                        subtitle: const Text('检查更新与下载页经镜像访问，失败时回落官方'),
+                        value: _useMirror,
+                        onChanged: _updateUseMirror,
+                      ),
+                      const Divider(height: 1),
                       ListTile(
                         leading: const Icon(Icons.cloud_download_outlined),
                         title: const Text('检查更新'),
-                        subtitle: const Text('从 GitHub 获取最新版本'),
+                        subtitle: Text(
+                          _useMirror ? '从镜像站获取最新版本' : '从 GitHub 获取最新版本',
+                        ),
                         trailing: _checkingUpdate
                             ? const SizedBox(
                                 width: 24,
